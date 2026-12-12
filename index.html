@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Market watch</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #faf8f5; color: #1d1b18; }
+  form { width: min(360px, 86vw); display: none; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  p { margin: 0 0 16px; color: #6b655c; font-size: 14px; }
+  input, button { width: 100%; box-sizing: border-box; font: inherit; padding: 12px 14px; border-radius: 10px; }
+  input { border: 1px solid #cfc8bc; background: #fff; margin-bottom: 10px; }
+  button { border: 0; background: #1d1b18; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: default; }
+  #msg { min-height: 21px; margin-top: 10px; color: #a3341f; }
+  #wait { color: #6b655c; }
+  @media (prefers-color-scheme: dark) { body { background: #171614; color: #f1ede6; } input { background: #22201d; border-color: #443f38; color: inherit; } button { background: #f1ede6; color: #171614; } p, #wait { color: #a39c90; } #msg { color: #ff9c85; } }
+</style>
+<link rel="icon" id="site-icon" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%3Ctext%20y%3D%22.9em%22%20font-size%3D%2290%22%3E%F0%9F%A4%98%3C%2Ftext%3E%3C%2Fsvg%3E">
+</head>
+<body>
+<div id="wait">Opening…</div>
+<form id="f" autocomplete="on" onsubmit="return false">
+  <h1>Market watch</h1>
+  <p>Enter your work email or phone number.</p>
+  <input id="who" name="email" type="text" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" placeholder="Email or phone number" required>
+  <button id="go">Open</button>
+  <div id="msg" role="alert"></div>
+</form>
+<script>
+(async () => {
+  const KEY = 'mw-pass';
+  const $ = (id) => document.getElementById(id);
+  const bytes = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+  const norm = (s) => { s = String(s).trim().toLowerCase(); return s.includes('@') ? s.replace(/\s+/g, '') : s.replace(/\D/g, '').slice(-10); };
+  const ask = (m) => { $('wait').style.display = 'none'; $('f').style.display = 'block'; $('msg').textContent = m || ''; $('go').disabled = false; $('go').textContent = 'Open'; };
+  let page;
+  try {
+    if (!window.crypto || !crypto.subtle) throw 0;
+    page = await (await fetch('page.json', { cache: 'no-cache' })).json();
+  } catch (e) { $('wait').textContent = 'The site could not be loaded. Check your connection and reload.'; return; }
+
+  // pass = the unlocking key made from an email or number (kept in this browser, never sent anywhere)
+  const passFrom = async (id) => {
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(id), 'PBKDF2', false, ['deriveBits']);
+    return new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: bytes(page.salt), iterations: page.iter }, base, 256));
+  };
+  const open = async (pass) => {
+    const wrap = await crypto.subtle.importKey('raw', pass, 'AES-GCM', false, ['decrypt']);
+    for (const k of page.keys) {
+      let raw;
+      try { raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(k.iv) }, wrap, bytes(k.ct)); } catch (e) { continue; }
+      const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+      const html = new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(page.iv) }, key, bytes(page.ct)));
+      document.open(); document.write(html); document.close();
+      return true;
+    }
+    return false;
+  };
+
+  let saved = null;
+  try { saved = localStorage.getItem(KEY); } catch (e) {}
+  if (saved) { try { if (await open(bytes(saved))) return; } catch (e) {} try { localStorage.removeItem(KEY); } catch (e) {} }
+  ask('');
+  $('f').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const id = norm($('who').value);
+    if (!id) return;
+    $('go').disabled = true; $('go').textContent = 'Checking…'; $('msg').textContent = '';
+    try {
+      const pass = await passFrom(id);
+      try { localStorage.setItem(KEY, btoa(String.fromCharCode(...pass))); } catch (e) {}
+      if (await open(pass)) return;
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      ask('That email or number is not on the list. Ask the person who shared this link.');
+    } catch (e) { ask('Something went wrong. Reload and try again.'); }
+  });
+})();
+</script>
+</body>
+</html>
